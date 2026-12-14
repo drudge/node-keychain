@@ -24,7 +24,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git@github.com:drudge/node-keychain.git"
+    "url": "git+https://github.com/drudge/node-keychain.git"
   },
   "keywords": [
     "osx",

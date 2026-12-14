@@ -1,0 +1,63 @@
+name: Publish
+
+# Publishes to npm when a v* tag is pushed. Uses npm trusted publishing (OIDC),
+# so there is no NPM_TOKEN secret. Configure the trusted publisher on npmjs.com:
+# package keychain > Settings > Trusted Publisher > GitHub Actions,
+# owner drudge, repo node-keychain, workflow publish.yaml, and under
+# "Allowed actions" tick npm publish (new publishers default to stage-only).
+#
+# To release: bump "version" in package.json on master, then push a matching tag
+# (git tag v1.2.3 && git push origin v1.2.3). Nothing is published unless the tag
+# matches package.json, the tagged commit is on master, and the tests pass.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs the dev dependencies (mocha, c8), so it gets no id-token permission.
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history, for the on-master check
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false # never use caching in release builds
+      - name: Tag must match package.json version
+        run: |
+          pkg="v$(node -p "require('./package.json').version")"
+          if [ "$pkg" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($pkg)"; exit 1
+          fi
+      - name: Tagged commit must be on master
+        run: |
+          git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master'
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "Tag $GITHUB_REF_NAME ($GITHUB_SHA) is not on master"; exit 1
+          fi
+      - run: npm ci
+      - run: npm run coverage
+
+  # The only job that can mint the npm OIDC token. It installs nothing: the
+  # package has no runtime dependencies, no build step and no lifecycle scripts.
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # npm OIDC + provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24 # ships npm 11.5.1+, required for trusted publishing
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: npm --version
+      - run: npm publish --provenance --access public
